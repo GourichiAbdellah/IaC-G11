@@ -14,6 +14,7 @@ resource "azurerm_public_ip" "pip" {
 }
 
 resource "azurerm_network_interface" "nic" {
+  # checkov:skip=CKV_AZURE_119:IP publique requise pour Ansible et le tunnel SSH du TP, acces SSH filtre par le NSG.
   name                = "nic-${var.prefix}"
   location            = var.location
   resource_group_name = var.resource_group_name
@@ -28,6 +29,7 @@ resource "azurerm_network_interface" "nic" {
 }
 
 resource "azurerm_linux_virtual_machine" "vm" {
+  allow_extension_operations      = false
   name                            = "vm-${var.prefix}"
   location                        = var.location
   resource_group_name             = var.resource_group_name
