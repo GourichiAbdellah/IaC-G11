@@ -1,0 +1,161 @@
+name: Déploiement
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploiement
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Déployer dev
+        run: |
+          terraform -chdir=terraform/envs/dev init -input=false \
+            -backend-config=use_oidc=true -backend-config=use_cli=false
+          terraform -chdir=terraform/envs/dev apply -input=false -auto-approve
+
+      - name: Préparer les secrets de dev
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          VAULT_PASSWORD: ${{ secrets.VAULT_PASSWORD }}
+        run: |
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/id_ssh"
+          printf '%s\n' "$VAULT_PASSWORD" > "$RUNNER_TEMP/vault_pass"
+
+      - name: Configurer et tester dev
+        env:
+          ANSIBLE_PRIVATE_KEY_FILE: ${{ runner.temp }}/id_ssh
+          ANSIBLE_VAULT_PASSWORD_FILE: ${{ runner.temp }}/vault_pass
+        run: |
+          python -m pip install ansible-core==2.21.5
+          bash scripts/configurer.sh dev
+
+      - name: Retirer les fichiers de secrets
+        if: always()
+        run: rm -f "$RUNNER_TEMP/id_ssh" "$RUNNER_TEMP/vault_pass"
+
+  plan-prod:
+    needs: dev
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Préparer le plan de production
+        working-directory: terraform/envs/prod
+        run: |
+          terraform init -input=false \
+            -backend-config=use_oidc=true -backend-config=use_cli=false
+          terraform plan -input=false -no-color -out=tfplan
+          printf '## Plan de production\n\n~~~text\n' >> "$GITHUB_STEP_SUMMARY"
+          terraform show -no-color tfplan >> "$GITHUB_STEP_SUMMARY"
+          printf '\n~~~\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Conserver le plan de production
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan-prod
+          path: terraform/envs/prod/tfplan
+          retention-days: 1
+          if-no-files-found: error
+
+  prod:
+    needs: plan-prod
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Récupérer le plan approuvé
+        uses: actions/download-artifact@v7
+        with:
+          name: tfplan-prod
+          path: terraform/envs/prod
+
+      - name: Appliquer le plan de production
+        working-directory: terraform/envs/prod
+        run: |
+          terraform init -input=false \
+            -backend-config=use_oidc=true -backend-config=use_cli=false
+          terraform apply -input=false tfplan
+
+      - name: Préparer les secrets de production
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          VAULT_PASSWORD: ${{ secrets.VAULT_PASSWORD }}
+        run: |
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/id_ssh"
+          printf '%s\n' "$VAULT_PASSWORD" > "$RUNNER_TEMP/vault_pass"
+
+      - name: Configurer et tester prod
+        env:
+          ANSIBLE_PRIVATE_KEY_FILE: ${{ runner.temp }}/id_ssh
+          ANSIBLE_VAULT_PASSWORD_FILE: ${{ runner.temp }}/vault_pass
+        run: |
+          python -m pip install ansible-core==2.21.5
+          bash scripts/configurer.sh prod
+
+      - name: Retirer les fichiers de secrets
+        if: always()
+        run: rm -f "$RUNNER_TEMP/id_ssh" "$RUNNER_TEMP/vault_pass"

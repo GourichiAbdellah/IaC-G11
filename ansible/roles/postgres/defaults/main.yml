@@ -1,0 +1,6 @@
+---
+postgres_version: "16"
+postgres_listen_addresses: localhost
+postgres_max_connections: 50
+
+postgres_data_file: /var/lib/postgresql/tp3-mesures.csv

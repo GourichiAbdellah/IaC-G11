@@ -1,0 +1,6 @@
+---
+- name: Vérifier le rôle postgres
+  hosts: localhost
+  remote_user: root
+  roles:
+    - postgres

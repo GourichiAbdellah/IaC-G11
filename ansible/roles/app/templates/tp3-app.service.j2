@@ -1,0 +1,13 @@
+[Unit]
+Description=Tableau de bord Streamlit du TP3
+After=network.target postgresql.service
+
+[Service]
+User={{ app_user }}
+WorkingDirectory={{ app_dir }}
+EnvironmentFile={{ app_env_file }}
+ExecStart={{ app_dir }}/venv/bin/streamlit run {{ app_dir }}/app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
