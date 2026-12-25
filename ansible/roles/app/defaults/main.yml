@@ -1,0 +1,10 @@
+---
+app_user: tp3-app
+app_dir: /opt/tp3-app
+app_env_file: /etc/tp3-app.env
+app_service: tp3-app
+app_db_host: 127.0.0.1
+app_python_packages:
+  - streamlit==1.67.0
+  - "psycopg[binary]==3.3.8"
+  - pandas==2.3.3

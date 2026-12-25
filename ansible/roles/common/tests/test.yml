@@ -1,0 +1,6 @@
+---
+- name: Vérifier le rôle common
+  hosts: localhost
+  remote_user: root
+  roles:
+    - common

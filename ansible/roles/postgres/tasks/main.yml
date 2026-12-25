@@ -1,0 +1,36 @@
+---
+- name: PostgreSQL et pilote Python installés
+  ansible.builtin.apt:
+    name:
+      - postgresql
+      - python3-psycopg2
+- name: Écrire la configuration PostgreSQL
+  ansible.builtin.template:
+    src: tp3.conf.j2
+    dest: /etc/postgresql/{{ postgres_version }}/main/conf.d/90-tp3.conf
+    owner: postgres
+    group: postgres
+    mode: "0644"
+  notify: Redémarrer PostgreSQL
+- name: Démarrer et activer PostgreSQL
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+    enabled: true
+- name: Utilisateur de l'application
+  community.postgresql.postgresql_user:
+    name: "{{ postgres_db_user }}"
+    password: "{{ postgres_db_password }}"
+  become: true
+  become_user: postgres
+  no_log: true
+- name: Base de l'application
+  community.postgresql.postgresql_db:
+    name: "{{ postgres_db_name }}"
+    owner: "{{ postgres_db_user }}"
+  become: true
+  become_user: postgres
+
+- name: Données d'exemple
+  ansible.builtin.import_tasks: donnees.yml
+  tags: donnees

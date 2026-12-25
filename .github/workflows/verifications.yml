@@ -1,0 +1,100 @@
+name: Vérifications
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.64.0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer les outils Python
+        run: |
+          python -m pip install ansible-core==2.21.5 ansible-lint==26.11.1
+          python -m venv "$RUNNER_TEMP/checkov"
+          "$RUNNER_TEMP/checkov/bin/python" -m pip install checkov==3.4.3
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive terraform
+
+      - name: Terraform validate
+        run: |
+          for env in dev prod; do
+            terraform -chdir="terraform/envs/$env" init -backend=false -input=false
+            terraform -chdir="terraform/envs/$env" validate
+          done
+
+      - name: TFLint
+        run: tflint --chdir=terraform --recursive
+
+      - name: Ansible lint
+        working-directory: ansible
+        run: |
+          umask 077
+          printf '%s\n' factice > "$RUNNER_TEMP/vault_pass"
+          export ANSIBLE_VAULT_PASSWORD_FILE="$RUNNER_TEMP/vault_pass"
+          ansible-galaxy collection install -r requirements.yml
+          ansible-lint
+
+      - name: Checkov
+        run: |
+          resultat=0
+          for env in dev prod; do
+            "$RUNNER_TEMP/checkov/bin/checkov" \
+              -d "terraform/envs/$env" \
+              --framework terraform --quiet --compact || resultat=1
+          done
+          exit "$resultat"
+
+  plan:
+    needs: verifier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, prod]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Plan Terraform
+        working-directory: terraform/envs/${{ matrix.env }}
+        run: |
+          terraform init -input=false \
+            -backend-config=use_oidc=true \
+            -backend-config=use_cli=false
+          terraform plan -input=false -no-color -out=tfplan
+          printf '## Plan %s\n\n~~~text\n' '${{ matrix.env }}' >> "$GITHUB_STEP_SUMMARY"
+          terraform show -no-color tfplan >> "$GITHUB_STEP_SUMMARY"
+          printf '\n~~~\n' >> "$GITHUB_STEP_SUMMARY"

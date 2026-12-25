@@ -1,0 +1,7 @@
+---
+common_packages:
+  - acl
+  - curl
+  - htop
+  - ufw
+common_admins: []
